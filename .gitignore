@@ -2,5 +2,8 @@ node_modules/
 out/
 media/
 data/pins.json
+data/pins.json.tmp
+.claude/settings.local.json
+audit.md
 assets/
 EXTRA/
