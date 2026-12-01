@@ -11,18 +11,9 @@ function toRoman(n) {
   return result
 }
 
-export default function LayerControls({ categories, activeLayers, onToggle, settings, categoryColors }) {
+export default function LayerControls({ categories, activeLayers, onToggle, onToggleAll, settings, categoryColors }) {
   const t = THEMES[settings.theme]
   const allActive = categories.every(c => activeLayers.has(c))
-  const noneActive = categories.every(c => !activeLayers.has(c))
-
-  const toggleAll = () => {
-    categories.forEach(c => {
-      const isActive = activeLayers.has(c)
-      if (allActive && isActive) onToggle(c)        // hide all
-      else if (!allActive && !isActive) onToggle(c) // show all
-    })
-  }
 
   return (
     <div style={{ ...styles.panel, background: t.panelBg, borderColor: t.panelBorder }}>
@@ -37,10 +28,12 @@ export default function LayerControls({ categories, activeLayers, onToggle, sett
         const active = activeLayers.has(cat)
         const color = categoryColors?.get(cat) ?? t.accent
         return (
-          <div
+          <button
             key={cat}
             style={{ ...styles.row, borderColor: t.panelBorder }}
             onClick={() => onToggle(cat)}
+            aria-pressed={active}
+            title={i < 9 ? `Show/hide ${cat} (key ${i + 1})` : `Show/hide ${cat}`}
           >
             <span style={{ ...styles.numeral, color: t.textDim }}>
               {toRoman(i + 1)}
@@ -53,7 +46,7 @@ export default function LayerControls({ categories, activeLayers, onToggle, sett
               background: active ? color : 'transparent',
               borderColor: active ? color : t.textDim
             }} />
-          </div>
+          </button>
         )
       })}
 
@@ -62,9 +55,10 @@ export default function LayerControls({ categories, activeLayers, onToggle, sett
         <div style={{ ...styles.rule, background: t.panelBorder }} />
         <button
           style={{ ...styles.footerBtn, color: t.textDim }}
-          onClick={toggleAll}
+          onClick={onToggleAll}
+          title={allActive ? 'Hide all (key 0)' : 'Show all (key 0)'}
         >
-          {allActive ? 'HIDE ALL' : noneActive ? 'SHOW ALL' : 'SHOW ALL'}
+          {allActive ? 'HIDE ALL' : 'SHOW ALL'}
         </button>
       </div>
     </div>
@@ -102,9 +96,16 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: 10,
+    width: '100%',
     padding: '9px 16px',
     cursor: 'pointer',
-    borderTop: '1px solid',
+    // Reset browser button styling so the row looks as it did as a plain div
+    background: 'none',
+    borderStyle: 'solid',
+    borderWidth: '1px 0 0 0',  // top rule only; colour comes from the theme
+    textAlign: 'left',
+    font: 'inherit',
+    color: 'inherit',
     userSelect: 'none'
   },
   numeral: {

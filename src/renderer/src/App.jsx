@@ -126,6 +126,35 @@ export default function App() {
     handleNavigate(sortPins(members, settings.cycleSort)[0])
   }
 
+  // Hide everything if all categories are showing, otherwise show everything
+  const toggleAllLayers = () => {
+    setActiveLayers(prev =>
+      categories.every(c => prev.has(c)) ? new Set() : new Set(categories)
+    )
+  }
+
+  // Keyboard: 1–9 toggle categories (matching the I, II, … numerals in the index),
+  // 0 shows/hides all, Escape closes settings. While media is open its own keys apply
+  // (arrows cycle, Escape closes), so these are ignored then, as they are when typing.
+  useEffect(() => {
+    const handleKey = (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      if (selectedPin) return
+
+      if (e.key === 'Escape' && settingsOpen) {
+        setSettingsOpen(false)
+      } else if (e.key === '0') {
+        toggleAllLayers()
+      } else if (/^[1-9]$/.test(e.key)) {
+        const category = categories[Number(e.key) - 1]
+        if (category) toggleLayer(category)
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [categories, selectedPin, settingsOpen])
+
   const toggleLayer = (category) => {
     setActiveLayers(prev => {
       const next = new Set(prev)
@@ -207,6 +236,7 @@ export default function App() {
           categories={categories}
           activeLayers={activeLayers}
           onToggle={toggleLayer}
+          onToggleAll={toggleAllLayers}
           settings={settings}
           categoryColors={categoryColors}
         />

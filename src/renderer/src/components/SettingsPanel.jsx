@@ -8,10 +8,14 @@ const EARTH_RADIUS_KM = 6371
 
 // ── Sub-components ──────────────────────────────────────────────────────────
 
-function Toggle({ value, onChange, t }) {
+// On/off switch. `label` names it for screen readers (the visible label is a sibling).
+function Toggle({ value, onChange, label, t }) {
   return (
     <button
       onClick={() => onChange(!value)}
+      role="switch"
+      aria-checked={value}
+      aria-label={label}
       style={{
         width: 38, height: 22, borderRadius: 11,
         background: value ? t.accent : t.inputBg,
@@ -216,6 +220,7 @@ export default function SettingsPanel({ settings, updateSetting, resetSettings, 
               <Toggle
                 value={settings.startMuted}
                 onChange={v => updateSetting('startMuted', v)}
+                label="Start videos muted"
                 t={t}
               />
             </Row>
@@ -224,6 +229,7 @@ export default function SettingsPanel({ settings, updateSetting, resetSettings, 
               <Toggle
                 value={settings.loopVideo}
                 onChange={v => updateSetting('loopVideo', v)}
+                label="Loop videos"
                 t={t}
               />
             </Row>
@@ -232,6 +238,7 @@ export default function SettingsPanel({ settings, updateSetting, resetSettings, 
               <Toggle
                 value={settings.splitPins}
                 onChange={v => updateSetting('splitPins', v)}
+                label="Split overlapping pins"
                 t={t}
               />
             </Row>

@@ -70,6 +70,15 @@ Supported formats: JPEG, PNG, and common video formats (MP4, MOV, etc.).
 npm run dev
 ```
 
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `1`–`9` | Show/hide the category with that number in the index (I, II, III, …) |
+| `0` | Show/hide all categories |
+| `←` / `→` | Previous/next media (while media is open) |
+| `Esc` | Close the media panel or settings |
+
 On first run, or whenever you add new media, click the **Rescan** button inside the app. This reads the EXIF data from all files in `media/` and writes the results to `data/pins.json`.
 
 ---

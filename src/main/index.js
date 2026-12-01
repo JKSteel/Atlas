@@ -60,8 +60,9 @@ function createWindow() {
     height: 800,
     backgroundColor: '#0a0e1a',
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      // Sandboxed (Electron's default): the renderer and preload get no Node.js access.
+      // The preload only needs contextBridge and ipcRenderer, which work sandboxed.
+      preload: join(__dirname, '../preload/index.js')
     }
   })
 
