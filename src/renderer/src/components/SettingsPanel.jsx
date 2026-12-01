@@ -122,12 +122,13 @@ function Tooltip({ text, t }) {
 }
 
 // Slider with its current value shown beside the label, and an optional hint tooltip
-function SliderSetting({ label, value, min, max, step, onChange, format, hint, t }) {
+function SliderSetting({ label, value, min, max, step, onChange, format, hint, divider = true, t }) {
   const [hintOpen, setHintOpen] = useState(false)
   const fill = `${((value - min) / (max - min)) * 100}%`
 
   return (
-    <div style={{ position: 'relative', padding: '11px 0 9px', borderBottom: `1px solid ${t.panelBorder}` }}>
+    <div style={{ position: 'relative', padding: '11px 0 9px',
+                  borderBottom: divider ? `1px solid ${t.panelBorder}` : 'none' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
         <span style={{ fontSize: 12, letterSpacing: '0.06em', color: t.text, fontFamily: FONT }}>
           {label}
@@ -294,6 +295,7 @@ export default function SettingsPanel({ settings, updateSetting, resetSettings, 
               onChange={v => updateSetting('clusterRadius', v)}
               format={v => String(v)}
               hint="How readily nearby pins merge into numbered clusters. Clusters still split apart as you zoom in."
+              divider={false}
               t={t}
             />
           </div>
@@ -404,11 +406,12 @@ const styles = {
     padding: '12px 0',
     cursor: 'pointer'
   },
+  // Left and bottom rules frame the subsection; both line up with the full-width rule
+  // under the ADVANCED header (the last setting inside draws no divider of its own).
   advanced: {
-    marginLeft: 2,
     paddingLeft: 14,
-    borderStyle: 'none none none solid',
-    borderWidth: '0 0 0 1px'
+    borderStyle: 'none none solid solid',
+    borderWidth: '0 0 1px 1px'
   },
   rescanBtn: {
     position: 'relative',
