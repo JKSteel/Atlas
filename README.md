@@ -6,7 +6,7 @@ A personal interactive 3D globe for browsing geotagged travel photos and videos.
 
 ## Requirements
 
-- [Node.js](https://nodejs.org/) v18 or later
+- [Node.js](https://nodejs.org/) 20.19+ or 22.12+ (required by the build tooling)
 
 The EXIF tool used to read GPS data from your media (`exiftool-vendored`) is bundled automatically by npm.
 
