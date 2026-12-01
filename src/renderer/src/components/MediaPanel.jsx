@@ -203,7 +203,10 @@ export default function MediaPanel({ pin, isClosing, categoryPins, settings, cat
   // Centre footer: "City, Country — 19th Jan 2026"
   const location = [pin?.city, pin?.country].filter(Boolean).join(', ')
   const datePart = formatDate(pin?.date)
-  const footerDetail = [location, datePart].filter(Boolean).join(' — ')
+  // Position within the cycle list, e.g. "3 / 12" (hidden while closing, when the list may change)
+  const position = canCycle && currentIdx >= 0 ? `${currentIdx + 1} / ${categoryPins.length}` : null
+  const footerDetail = [[location, datePart].filter(Boolean).join(' — '), position]
+    .filter(Boolean).join('  ·  ')
 
   const overlayAnim = isClosing
     ? 'atlas-overlay-out 0.38s ease-in both'

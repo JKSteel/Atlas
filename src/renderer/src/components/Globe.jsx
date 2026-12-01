@@ -13,7 +13,7 @@ const MAX_ZOOM_OUT_FACTOR = 1.5   // cap zoom-out at this multiple of the defaul
 // When the "split overlapping pins" setting is on, this is the "zoom in close enough to
 // split" threshold: below it, near-identical GPS points stay merged in a cluster badge;
 // past it, supercluster (capped at this maxZoom) yields individual points that
-// deOverlapIndividuals then fans apart. Tune to taste.
+// fanOverlapping then spreads apart. Tune to taste.
 const SPLIT_ZOOM = 10
 
 // Desired on-screen spacing between fanned pins, as a multiple of pin width. ~1.4
@@ -55,78 +55,109 @@ function findGlobeMaterial(globe) {
   return material
 }
 
-// Spread co-located individual points apart in screen space so each stays clickable.
-// Pins sharing (or nearly sharing) GPS coords project to the same pixel; we detect
-// these collisions on screen, then fan each colliding group into a ring sized so
-// neighbours sit ~sepPx apart. Screen offsets are converted back to lat/lng via the
-// local screen→geo Jacobian (finite-differenced from the live camera), which accounts
-// for latitude compression, camera tilt and rotation. Mutates points[].lat/lng.
-function deOverlapIndividuals(points, globe, sepPx) {
-  let screen
-  try {
-    screen = points.map(p => globe.getScreenCoords(p.lat, p.lng, 0))
-  } catch {
-    return  // globe not ready yet; positions left as-is, recomputed on next zoom tick
-  }
+// Camera field of view used by globe.gl (degrees, vertical).
+const CAMERA_FOV = 50
 
-  // Bucket onto a sepPx grid — points landing in the same cell collide on screen.
-  const buckets = new Map()
-  points.forEach((p, i) => {
-    const s = screen[i]
-    if (!Number.isFinite(s.x) || !Number.isFinite(s.y)) return
-    const key = `${Math.round(s.x / sepPx)},${Math.round(s.y / sepPx)}`
-    const b = buckets.get(key)
-    if (b) b.push(i)
-    else buckets.set(key, [i])
-  })
+// Approximate surface arc (degrees) covered by one screen pixel at the point directly
+// below the camera. Depends only on altitude, not on where the camera is looking.
+function degreesPerPixel(altitude, viewportHeight) {
+  const arcRadPerPx = (2 * altitude * Math.tan((CAMERA_FOV / 2) * Math.PI / 180)) / viewportHeight
+  return arcRadPerPx * 180 / Math.PI
+}
 
-  for (const idx of buckets.values()) {
-    if (idx.length < 2) continue
-    const n = idx.length
-    const lat0 = idx.reduce((s, i) => s + points[i].lat, 0) / n
-    const lng0 = idx.reduce((s, i) => s + points[i].lng, 0) / n
+// Longitude difference wrapped to [-180, 180) so neighbours across the date line are close.
+function lngDelta(a, b) {
+  return ((a - b + 540) % 360) - 180
+}
 
-    // Finite-difference the screen→geo mapping around the group centre.
-    const EPS = 0.005
-    const c = globe.getScreenCoords(lat0, lng0, 0)
-    const jLat = globe.getScreenCoords(lat0 + EPS, lng0, 0)
-    const jLng = globe.getScreenCoords(lat0, lng0 + EPS, 0)
-    const dxdLat = (jLat.x - c.x) / EPS, dydLat = (jLat.y - c.y) / EPS
-    const dxdLng = (jLng.x - c.x) / EPS, dydLng = (jLng.y - c.y) / EPS
-    const det = dxdLat * dydLng - dxdLng * dydLat
-    if (!det) continue  // degenerate (point near the horizon); leave it alone
+// Spread overlapping individual pins apart so each stays clickable.
+//
+// Groups are formed geographically (points closer than thresholdDeg), so the grouping
+// doesn't depend on camera rotation and points on opposite sides of the globe can
+// never be merged. Each group is anchored at its geographic centre and its members are
+// fanned out by a fixed *pixel* offset applied to the marker element. Pixel offsets look
+// the same from any viewing angle, so nothing needs recomputing as the globe rotates.
+// Sets lat/lng (to the group centre) and offset {dx, dy} on each member.
+function fanOverlapping(points, thresholdDeg, sepPx) {
+  const assigned = new Array(points.length).fill(false)
 
-    const rPx = sepPx / (2 * Math.sin(Math.PI / n))  // ring radius giving sepPx chords
-    idx.forEach((pi, k) => {
-      const theta = (2 * Math.PI * k) / n - Math.PI / 2
-      const dx = rPx * Math.cos(theta), dy = rPx * Math.sin(theta)
-      // Solve J · [dLat, dLng]ᵀ = [dx, dy]ᵀ to hit the target pixel offset.
-      points[pi].lat = lat0 + (dydLng * dx - dxdLng * dy) / det
-      points[pi].lng = lng0 + (-dydLat * dx + dxdLat * dy) / det
+  for (let i = 0; i < points.length; i++) {
+    if (assigned[i]) continue
+    assigned[i] = true
+    const group = [i]
+    const cosLat = Math.cos(points[i].lat * Math.PI / 180)
+
+    for (let j = i + 1; j < points.length; j++) {
+      if (assigned[j]) continue
+      const dLat = points[j].lat - points[i].lat
+      const dLng = lngDelta(points[j].lng, points[i].lng) * cosLat
+      if (dLat * dLat + dLng * dLng < thresholdDeg * thresholdDeg) {
+        assigned[j] = true
+        group.push(j)
+      }
+    }
+    if (group.length < 2) continue
+
+    // Centre relative to the first member so longitudes straddling ±180 average correctly.
+    const ref = points[i]
+    const n = group.length
+    const lat0 = group.reduce((s, k) => s + points[k].lat, 0) / n
+    const lng0 = ref.lng + group.reduce((s, k) => s + lngDelta(points[k].lng, ref.lng), 0) / n
+
+    group.forEach((k, idx) => {
+      points[k].lat = lat0
+      points[k].lng = ((lng0 + 540) % 360) - 180
+      points[k].offset = fanOffset(idx, n, sepPx)
     })
   }
 }
 
+// Pixel offset for member idx of n: a ring for small groups, a sunflower spiral for
+// large ones (a ring of 30 would be enormous; the spiral packs them evenly).
+function fanOffset(idx, n, sepPx) {
+  if (n <= 8) {
+    const r = sepPx / (2 * Math.sin(Math.PI / n))  // ring radius giving sepPx between neighbours
+    const theta = (2 * Math.PI * idx) / n - Math.PI / 2
+    return { dx: r * Math.cos(theta), dy: r * Math.sin(theta) }
+  }
+  // Sunflower packing: nearest-neighbour spacing ≈ 1.9 × c
+  const c = sepPx / 1.9
+  const r = c * Math.sqrt(idx + 0.5)
+  const theta = idx * 2.39996  // golden angle (radians)
+  return { dx: r * Math.cos(theta), dy: r * Math.sin(theta) }
+}
+
+// globe.gl positions each marker with three.js's CSS2DRenderer, which overwrites the
+// element's style.transform every frame (centring it on the point). So the element we
+// hand over is a zero-size anchor sitting exactly on the point, and the visible marker
+// is a child whose own transform sets its anchor (e.g. pin tip) and any fan offset.
+//
 // Globe.gl sets pointer-events:none on its HTML layer so the globe stays interactive;
 // every marker re-enables pointer-events so it can be clicked independently. Wheel
 // events are forwarded to the canvas (via onWheel) so scroll-zoom works over a marker.
 function buildMarkerEl({ html, transform, title, onClick, onWheel }) {
+  const anchor = document.createElement('div')
+  anchor.style.cssText = 'width:0; height:0; position:relative; pointer-events:none;'
+
   const el = document.createElement('div')
   el.title = title
-  el.style.cssText = 'cursor:pointer; user-select:none; display:inline-block; pointer-events:auto;'
+  el.style.cssText = 'position:absolute; left:0; top:0; cursor:pointer; user-select:none; pointer-events:auto;'
   el.style.transform = transform
   el.innerHTML = html
   el.addEventListener('click', e => { e.stopPropagation(); onClick() })
   el.addEventListener('wheel', e => { e.preventDefault(); onWheel(e) }, { passive: false })
-  return el
+
+  anchor.appendChild(el)
+  return anchor
 }
 
-// SVG map-pin teardrop, anchored at its bottom tip to the lat/lng point
-function buildPinEl(color, pxWidth, label, onClick, onWheel) {
+// SVG map-pin teardrop, anchored at its bottom tip to the lat/lng point (plus any fan offset)
+function buildPinEl(color, pxWidth, label, offset, onClick, onWheel) {
   const h = Math.round(pxWidth * 1.45)
+  const { dx = 0, dy = 0 } = offset ?? {}
   return buildMarkerEl({
     title: label,
-    transform: 'translate(-50%, -100%)',
+    transform: `translate(${dx}px, ${dy}px) translate(-50%, -100%)`,
     onClick, onWheel,
     html: `
       <svg width="${pxWidth}" height="${h}" viewBox="0 0 40 58"
@@ -139,10 +170,10 @@ function buildPinEl(color, pxWidth, label, onClick, onWheel) {
 }
 
 // Circular cluster badge showing the contained-point count
-function buildClusterEl(count, color, pxBase, onClick, onWheel) {
+function buildClusterEl(count, terminal, color, pxBase, onClick, onWheel) {
   const s = Math.round(Math.min(pxBase * 1.9, pxBase + Math.log2(count) * pxBase * 0.28))
   return buildMarkerEl({
-    title: `${count} locations`,
+    title: terminal ? `${count} items at this spot — click to browse` : `${count} locations`,
     transform: 'translate(-50%, -50%)',
     onClick, onWheel,
     html: `
@@ -156,7 +187,7 @@ function buildClusterEl(count, color, pxBase, onClick, onWheel) {
   })
 }
 
-export default function Globe({ pins, activeLayers, onPinClick, settings, categoryColors, flyToRef }) {
+export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, settings, categoryColors, flyToRef }) {
   const globeRef = useRef()
   const containerRef = useRef()
   // Fixed at mount — never passed as a changing prop so globe.gl's TextureLoader
@@ -166,9 +197,6 @@ export default function Globe({ pins, activeLayers, onPinClick, settings, catego
   const zoomRef = useRef(1)
   const [dims, setDims] = useState({ width: window.innerWidth, height: window.innerHeight })
   const [hiResLoaded, setHiResLoaded] = useState(false)
-  // Tracks whether the globe has fired its first onZoom, meaning the camera has settled
-  // and getScreenCoords returns valid values. deOverlapIndividuals is skipped until then.
-  const globeReadyRef = useRef(false)
 
   // Stable ref so HTML element click handlers always call the current handler
   // without needing to recreate the DOM elements every render
@@ -309,10 +337,14 @@ export default function Globe({ pins, activeLayers, onPinClick, settings, catego
     for (const c of supercluster.getClusters([-180, -90, 180, 90], zoom)) {
       const [lng, lat] = c.geometry.coordinates
       if (c.properties?.cluster) {
+        const clusterId = c.properties.cluster_id
         clusters.push({
           lat, lng, isCluster: true,
           count: c.properties.point_count,
-          clusterId: c.properties.cluster_id
+          clusterId,
+          // Terminal: the camera can't zoom in far enough for this cluster to split,
+          // so clicking it opens its members directly instead of zooming.
+          terminal: supercluster.getClusterExpansionZoom(clusterId) > MAX_ZOOM
         })
       } else {
         individuals.push({
@@ -322,19 +354,24 @@ export default function Globe({ pins, activeLayers, onPinClick, settings, catego
         })
       }
     }
-    // Fan apart individual pins that collide on screen (e.g. near-identical GPS coords).
-    // Guard on globeReadyRef: before the first onZoom the camera hasn't settled, so
-    // getScreenCoords returns bad values without throwing, causing wrong pin positions.
-    const globe = globeRef.current
-    if (splitPins && globeReadyRef.current && globe && individuals.length > 1) {
-      deOverlapIndividuals(individuals, globe, pxWidth * FAN_SPACING)
+    // Fan apart individual pins that would overlap on screen (e.g. near-identical GPS).
+    // Pins closer than one fan spacing (converted to degrees at the current zoom) overlap.
+    if (splitPins && individuals.length > 1) {
+      const sepPx = pxWidth * FAN_SPACING
+      const thresholdDeg = sepPx * degreesPerPixel(zoomToAlt(zoom, minAltitude), dims.height)
+      fanOverlapping(individuals, thresholdDeg, sepPx)
     }
     return [...clusters, ...individuals]
-  }, [supercluster, zoom, pxWidth, splitPins])
+  }, [supercluster, zoom, pxWidth, splitPins, minAltitude, dims.height])
 
   // Keep click handler current without recreating HTML elements
   onClickRef.current = useCallback((point) => {
     if (point.isCluster) {
+      if (point.terminal) {
+        const members = supercluster.getLeaves(point.clusterId, Infinity).map(f => f.properties)
+        onGroupOpen(members)
+        return
+      }
       const expansionZoom = Math.min(
         supercluster.getClusterExpansionZoom(point.clusterId) + 1,
         MAX_ZOOM
@@ -346,10 +383,9 @@ export default function Globe({ pins, activeLayers, onPinClick, settings, catego
     } else {
       onPinClick(point.pin)
     }
-  }, [supercluster, onPinClick, minAltitude])
+  }, [supercluster, onPinClick, onGroupOpen, minAltitude])
 
   const handleZoom = useCallback(({ altitude }) => {
-    globeReadyRef.current = true
     const z = altToZoom(altitude, minAltitude)
     if (z !== zoomRef.current) {
       zoomRef.current = z
@@ -373,10 +409,12 @@ export default function Globe({ pins, activeLayers, onPinClick, settings, catego
   // Click calls onClickRef.current so the element doesn't need recreating on handler changes.
   const htmlElementFn = useCallback((point) => {
     if (point.isCluster) {
-      return buildClusterEl(point.count, t.clusterColor, pxWidth, () => onClickRef.current(point), forwardWheel)
+      return buildClusterEl(point.count, point.terminal, t.clusterColor, pxWidth,
+                            () => onClickRef.current(point), forwardWheel)
     }
     const color = categoryColors?.get(point.pin?.category) ?? t.pinColor
-    return buildPinEl(color, pxWidth, point.label, () => onClickRef.current(point), forwardWheel)
+    return buildPinEl(color, pxWidth, point.label, point.offset,
+                      () => onClickRef.current(point), forwardWheel)
   }, [t, pxWidth, forwardWheel, categoryColors])
 
   return (

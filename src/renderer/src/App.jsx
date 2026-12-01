@@ -6,11 +6,27 @@ import SettingsPanel from './components/SettingsPanel'
 import { useSettings } from './hooks/useSettings'
 import { THEMES, GRAIN_TEXTURE } from './shared/themes'
 
+// Sort order for prev/next cycling: by date (undated last) or by name.
+function sortPins(pool, cycleSort) {
+  return [...pool].sort((a, b) => {
+    if (cycleSort === 'date') {
+      if (!a.date && !b.date) return 0
+      if (!a.date) return 1
+      if (!b.date) return -1
+      return a.date.localeCompare(b.date)
+    }
+    return (a.label ?? '').localeCompare(b.label ?? '', undefined, { sensitivity: 'base' })
+  })
+}
+
 export default function App() {
   const { settings, updateSetting, resetSettings } = useSettings()
   const [pins, setPins] = useState([])
   const [selectedPin, setSelectedPin] = useState(null)
   const [closingPin, setClosingPin] = useState(null)
+  // Members of a cluster opened directly (one that can't be split by zooming).
+  // While set, prev/next cycles through just these.
+  const [groupPins, setGroupPins] = useState(null)
   const [activeLayers, setActiveLayers] = useState(new Set())
   const globeFlyRef = useRef()
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -58,29 +74,32 @@ export default function App() {
     return map
   }, [categories, t])
 
-  // Sorted pins for prev/next cycling — either within the open pin's category or across
-  // all active layers, depending on the cycleScope setting.
+  // Sorted pins for prev/next cycling: an opened cluster's members if there is one,
+  // otherwise the open pin's category or all active layers (cycleScope setting).
   const categoryPins = useMemo(() => {
     const pin = selectedPin ?? closingPin
     if (!pin) return []
-    const pool = settings.cycleScope === 'all'
-      ? pins.filter(p => activeLayers.has(p.category))
-      : pins.filter(p => p.category === pin.category)
-    return pool.sort((a, b) => {
-      if (settings.cycleSort === 'date') {
-        if (!a.date && !b.date) return 0
-        if (!a.date) return 1
-        if (!b.date) return -1
-        return a.date.localeCompare(b.date)
-      }
-      return (a.label ?? '').localeCompare(b.label ?? '', undefined, { sensitivity: 'base' })
-    })
-  }, [selectedPin?.id, closingPin?.id, pins, activeLayers, settings.cycleSort, settings.cycleScope])
+    const pool = groupPins
+      ?? (settings.cycleScope === 'all'
+        ? pins.filter(p => activeLayers.has(p.category))
+        : pins.filter(p => p.category === pin.category))
+    return sortPins(pool, settings.cycleSort)
+  }, [selectedPin?.id, closingPin?.id, groupPins, pins, activeLayers, settings.cycleSort, settings.cycleScope])
 
   const handleNavigate = (pin) => {
     setSelectedPin(pin)
     setClosingPin(null)
     globeFlyRef.current?.(pin.lat, pin.lng)
+  }
+
+  const openPin = (pin) => {
+    setGroupPins(null)
+    setSelectedPin(pin)
+  }
+
+  const openGroup = (members) => {
+    setGroupPins(members)
+    handleNavigate(sortPins(members, settings.cycleSort)[0])
   }
 
   const toggleLayer = (category) => {
@@ -104,7 +123,8 @@ export default function App() {
         <Globe
           pins={pins}
           activeLayers={activeLayers}
-          onPinClick={setSelectedPin}
+          onPinClick={openPin}
+          onGroupOpen={openGroup}
           settings={settings}
           categoryColors={categoryColors}
           flyToRef={globeFlyRef}
@@ -150,6 +170,7 @@ export default function App() {
           onClose={() => {
             setClosingPin(selectedPin)
             setSelectedPin(null)
+            setGroupPins(null)
             setTimeout(() => setClosingPin(null), 380)
           }}
         />
