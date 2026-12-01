@@ -56,6 +56,12 @@ function formatDate(isoDate) {
   return `${d}${suffix} ${months[m - 1]} ${y}`
 }
 
+// "media/My Trip/IMG #1.jpg" -> "atlas://media/My%20Trip/IMG%20%231.jpg". Each segment is
+// encoded so characters like # or % in a filename can't break the URL.
+function mediaUrl(mediaPath) {
+  return 'atlas://' + mediaPath.split('/').map(encodeURIComponent).join('/')
+}
+
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function MediaPanel({ pin, isClosing, categoryPins, settings, categoryColors, onNavigate, onClose }) {
@@ -63,7 +69,7 @@ export default function MediaPanel({ pin, isClosing, categoryPins, settings, cat
   const t = THEMES[settings.theme]
   const categoryColor = categoryColors?.get(pin?.category) ?? t.accent
   const isVideo = pin?.mediaPath ? /\.(mp4|mov|avi|mkv|m4v)$/i.test(pin.mediaPath) : false
-  const photoSrc = !isVideo && pin?.mediaPath ? `atlas://${pin.mediaPath}` : null
+  const photoSrc = !isVideo && pin?.mediaPath ? mediaUrl(pin.mediaPath) : null
 
   const [muted, setMuted] = useState(settings.startMuted)
   const [progress, setProgress] = useState(0)
@@ -236,7 +242,7 @@ export default function MediaPanel({ pin, isClosing, categoryPins, settings, cat
               {isVideo ? (
                 <video
                   ref={videoRef}
-                  src={`atlas://${pin.mediaPath}`}
+                  src={mediaUrl(pin.mediaPath)}
                   style={styles.media}
                   onEnded={handleEnded}
                 />

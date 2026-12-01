@@ -2,8 +2,7 @@ import { app, ipcMain, BrowserWindow } from 'electron'
 import { readFileSync, writeFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { scanMedia, isScanning } from './scanner'
-
-const PINS_PATH = join(__dirname, '../../data/pins.json')
+import { PINS_PATH } from './paths'
 
 // Settings live in Electron's userData directory so they persist across app updates
 function settingsPath() {
@@ -22,7 +21,7 @@ export function startScan() {
   const scan = scanMedia((current, total) => broadcast('scan-progress', { current, total }))
   if (!alreadyRunning) {
     scan.then(
-      pins => broadcast('scan-complete', pins),
+      result => broadcast('scan-complete', result),
       err => {
         console.error('Media scan failed:', err)
         broadcast('scan-failed', err.message)
@@ -35,7 +34,13 @@ export function startScan() {
 export function registerHandlers() {
   ipcMain.handle('get-pins', () => {
     if (!existsSync(PINS_PATH)) return []
-    return JSON.parse(readFileSync(PINS_PATH, 'utf-8'))
+    try {
+      return JSON.parse(readFileSync(PINS_PATH, 'utf-8'))
+    } catch (err) {
+      // A corrupt index triggers a rebuild at startup (see index.js); show nothing meanwhile
+      console.error('Pin index unreadable:', err.message)
+      return []
+    }
   })
 
   // Results arrive via the scan-complete / scan-failed events, so don't return the pins

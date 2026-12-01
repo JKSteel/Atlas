@@ -60,10 +60,11 @@ export default function App() {
         setScanning(true)
         setScanProgress(progress)
       }),
-      window.api.onScanComplete(result => {
-        showPins(result)
+      window.api.onScanComplete(({ pins: scanned, failed }) => {
+        showPins(scanned)
         setScanning(false)
         setScanProgress(null)
+        if (failed) setScanError(`${failed} file(s) couldn't be read; see the terminal for details`)
       }),
       window.api.onScanFailed(message => {
         setScanError(`Scan failed: ${message}`)

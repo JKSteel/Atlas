@@ -1,9 +1,10 @@
 import { app, BrowserWindow, protocol, net } from 'electron'
-import { join } from 'path'
+import { join, relative, isAbsolute } from 'path'
 import { pathToFileURL } from 'url'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
 import { registerHandlers, startScan } from './ipc'
-import { closeExiftool, PINS_PATH } from './scanner'
+import { closeExiftool } from './scanner'
+import { MEDIA_DIR, PINS_PATH } from './paths'
 
 // Must be called before app.whenReady()
 protocol.registerSchemesAsPrivileged([
@@ -12,6 +13,46 @@ protocol.registerSchemesAsPrivileged([
     privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true }
   }
 ])
+
+// Map an atlas://media/<category>/<file> URL to a file inside the media folder, or null
+// if it points anywhere else. Symlinks are resolved before checking, so a link inside
+// media/ can't be used to reach files outside it.
+function resolveMediaUrl(url) {
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (parsed.host !== 'media') return null
+
+  let segments
+  try {
+    segments = parsed.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  } catch {
+    return null  // malformed percent-encoding
+  }
+
+  try {
+    const root = realpathSync(MEDIA_DIR)
+    const target = realpathSync(join(MEDIA_DIR, ...segments))
+    const rel = relative(root, target)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null
+    return statSync(target).isFile() ? target : null
+  } catch {
+    return null  // missing file or media folder
+  }
+}
+
+// atlas://media/<category>/<file> -> serves that file from the media folder only.
+// Range headers are forwarded so video seeking and looping work correctly.
+function registerMediaProtocol() {
+  protocol.handle('atlas', (request) => {
+    const filePath = resolveMediaUrl(request.url)
+    if (!filePath) return new Response('Not found', { status: 404 })
+    return net.fetch(pathToFileURL(filePath).toString(), { headers: request.headers })
+  })
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -24,15 +65,6 @@ function createWindow() {
     }
   })
 
-  // atlas://media/some/file.mp4 -> serves the local file relative to project root
-  // Range headers forwarded so video seeking and looping work correctly
-  protocol.handle('atlas', (request) => {
-    const relativePath = decodeURIComponent(request.url.slice('atlas://'.length))
-    const absolutePath = join(process.cwd(), relativePath)
-    return net.fetch(pathToFileURL(absolutePath).toString(), {
-      headers: request.headers
-    })
-  })
 
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -45,6 +77,7 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   registerHandlers()
+  registerMediaProtocol()
   createWindow()
 
   // Scan at startup only if there's no usable index. An empty array is a valid result
