@@ -30,21 +30,72 @@ function zoomToAlt(zoom, minAlt) {
   return MAX_ALT * Math.exp(-zoom / MAX_ZOOM * Math.log(MAX_ALT / minAlt))
 }
 
-// Module-level cache of fetch+decode promises, keyed by URL. Survives theme switches so
-// switching back to a previously-loaded theme is instant with no re-fetch or re-decode.
-const bitmapCache = new Map()
+// Never decode textures larger than this, even if the GPU allows more. A 16k × 8k RGBA
+// bitmap is already 512 MiB; anything above the GPU's limit gets shrunk by three.js anyway.
+const TEXTURE_SIZE_CAP = 16384
 
-function getCachedBitmap(url) {
+// Module-level cache of fetch+decode promises, keyed by URL. Low-res bitmaps (~32 MiB
+// each) stay cached for instant theme switches; high-res ones are evicted once they're
+// no longer on screen (see releaseBitmap), since each can be hundreds of MiB.
+const bitmapCache = new Map()
+const resolvedBitmaps = new Map()  // url -> ImageBitmap, for eviction by bitmap identity
+
+// Read width/height from a JPEG's SOF header without decoding the image.
+// Returns null for non-JPEGs or if the header isn't in the first 512 KiB.
+async function jpegSize(blob) {
+  const b = new Uint8Array(await blob.slice(0, 512 * 1024).arrayBuffer())
+  if (b[0] !== 0xFF || b[1] !== 0xD8) return null
+  let i = 2
+  while (i + 9 < b.length && b[i] === 0xFF) {
+    const marker = b[i + 1]
+    // SOF0–SOF15, excluding DHT (C4), JPG (C8) and DAC (CC), hold the frame size
+    if (marker >= 0xC0 && marker <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(marker)) {
+      return { height: (b[i + 5] << 8) | b[i + 6], width: (b[i + 7] << 8) | b[i + 8] }
+    }
+    i += 2 + ((b[i + 2] << 8) | b[i + 3])
+  }
+  return null
+}
+
+function getCachedBitmap(url, maxSize) {
   if (!bitmapCache.has(url)) {
-    bitmapCache.set(url,
-      fetch(url)
-        .then(r => r.blob())
+    const promise = fetch(url)
+      .then(r => {
+        if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`)
+        return r.blob()
+      })
+      .then(async blob => {
         // flipY matches what Three.js TextureLoader does for HTMLImageElement sources;
         // ImageBitmap bypasses that internal flip so we pre-flip at decode time instead.
-        .then(blob => createImageBitmap(blob, { imageOrientation: 'flipY' }))
-    )
+        const opts = { imageOrientation: 'flipY' }
+        const size = await jpegSize(blob)
+        const scale = size ? Math.min(1, maxSize / size.width, maxSize / size.height) : 1
+        if (scale < 1) {
+          opts.resizeWidth = Math.floor(size.width * scale)
+          opts.resizeHeight = Math.floor(size.height * scale)
+          opts.resizeQuality = 'high'
+        }
+        const bitmap = await createImageBitmap(blob, opts)
+        resolvedBitmaps.set(url, bitmap)
+        return bitmap
+      })
+    // Don't cache failures, so a later attempt can retry
+    promise.catch(() => bitmapCache.delete(url))
+    bitmapCache.set(url, promise)
   }
   return bitmapCache.get(url)
+}
+
+// Free a high-res bitmap's memory and drop it from the cache. Low-res ones are kept.
+function releaseBitmap(bitmap) {
+  for (const [url, bmp] of resolvedBitmaps) {
+    if (bmp !== bitmap) continue
+    if (Object.values(GLOBE_TEXTURES_LORES).includes(url)) return
+    bmp.close()
+    resolvedBitmaps.delete(url)
+    bitmapCache.delete(url)
+    return
+  }
 }
 
 // react-globe.gl doesn't expose the globe material, so reach it through the scene:
@@ -206,10 +257,19 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
   const { theme, minAltitude, clusterRadius, pinSize, splitPins } = settings
   const pxWidth = Math.round(pinSize * 28)
 
-  // Pre-fetch and decode all theme bitmaps in the background so switches are instant.
+  const themeRef = useRef(settings.theme)
+  themeRef.current = settings.theme
+
+  // Largest texture worth decoding: the GPU's limit, capped at TEXTURE_SIZE_CAP.
+  const maxTextureSize = () => Math.min(
+    TEXTURE_SIZE_CAP,
+    globeRef.current?.renderer().capabilities.maxTextureSize ?? TEXTURE_SIZE_CAP
+  )
+
+  // Pre-fetch the low-res bitmaps for every theme so a switch shows something instantly.
+  // High-res ones load on demand for the active theme only.
   useEffect(() => {
-    Object.values(GLOBE_TEXTURES_LORES).forEach(url => getCachedBitmap(url))
-    Object.values(GLOBE_TEXTURES).forEach(url => getCachedBitmap(url))
+    Object.values(GLOBE_TEXTURES_LORES).forEach(url => getCachedBitmap(url, maxTextureSize()))
   }, [])
 
   // Unified texture sequence: apply lo-res first (fast), then hi-res.
@@ -226,6 +286,7 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
       if (!material?.map) return false
       // three.js allocates immutable GPU storage per texture; replace the object entirely.
       const oldMap = material.map
+      if (oldMap.image === bitmap) return true
       const texture = new oldMap.constructor(bitmap)
       texture.colorSpace = oldMap.colorSpace
       texture.wrapS = oldMap.wrapS
@@ -237,6 +298,8 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
       material.map = texture
       material.needsUpdate = true
       oldMap.dispose()
+      // The old texture is off screen now; free its bitmap if it was a high-res one.
+      if (oldMap.image instanceof ImageBitmap) releaseBitmap(oldMap.image)
       return true
     }
 
@@ -251,12 +314,17 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
       onDone?.()
     }
 
-    getCachedBitmap(GLOBE_TEXTURES_LORES[theme]).then(loBitmap => {
+    getCachedBitmap(GLOBE_TEXTURES_LORES[theme], maxTextureSize()).then(loBitmap => {
       if (cancelled) return
       applyWhenReady(loBitmap, () => {
         if (cancelled) return
-        getCachedBitmap(GLOBE_TEXTURES[theme]).then(hiBitmap => {
-          if (cancelled) return
+        getCachedBitmap(GLOBE_TEXTURES[theme], maxTextureSize()).then(hiBitmap => {
+          if (cancelled) {
+            // Theme changed while this was decoding: free it rather than keep it cached.
+            // (Same theme means a StrictMode re-run that still wants this bitmap.)
+            if (themeRef.current !== theme) releaseBitmap(hiBitmap)
+            return
+          }
           applyWhenReady(hiBitmap, () => { if (!cancelled) setHiResLoaded(true) })
         }).catch(() => {})
       })
