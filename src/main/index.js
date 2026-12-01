@@ -2,8 +2,8 @@ import { app, BrowserWindow, protocol, net } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { existsSync, readFileSync } from 'fs'
-import { registerHandlers } from './ipc'
-import { scanMedia, closeExiftool, PINS_PATH } from './scanner'
+import { registerHandlers, startScan } from './ipc'
+import { closeExiftool, PINS_PATH } from './scanner'
 
 // Must be called before app.whenReady()
 protocol.registerSchemesAsPrivileged([
@@ -45,24 +45,20 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   registerHandlers()
-  const win = createWindow()
+  createWindow()
 
-  // Skip the initial scan if pins.json already has data — user can rescan manually.
-  let hasSavedPins = false
+  // Scan at startup only if there's no usable index. An empty array is a valid result
+  // (no geotagged media), not a reason to rescan; the user can rescan manually.
+  let hasIndex = false
   try {
-    hasSavedPins = existsSync(PINS_PATH) &&
-      JSON.parse(readFileSync(PINS_PATH, 'utf-8')).length > 0
-  } catch { /* malformed file — treat as empty */ }
+    hasIndex = existsSync(PINS_PATH) && Array.isArray(JSON.parse(readFileSync(PINS_PATH, 'utf-8')))
+  } catch { /* malformed file — rebuild it */ }
 
-  if (hasSavedPins) {
-    console.log('Existing pins found, skipping initial scan.')
+  if (hasIndex) {
+    console.log('Existing pin index found, skipping initial scan.')
   } else {
-    console.log('No saved pins — scanning media in background...')
-    scanMedia().then(() => {
-      win.webContents.send('scan-complete')
-    }).catch(err => {
-      console.error('Media scan failed:', err)
-    })
+    console.log('No pin index — scanning media in background...')
+    startScan().catch(() => {})  // failure is logged and broadcast by startScan
   }
 })
 

@@ -1,7 +1,7 @@
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, BrowserWindow } from 'electron'
 import { readFileSync, writeFileSync, existsSync } from 'fs'
 import { join } from 'path'
-import { scanMedia } from './scanner'
+import { scanMedia, isScanning } from './scanner'
 
 const PINS_PATH = join(__dirname, '../../data/pins.json')
 
@@ -10,19 +10,39 @@ function settingsPath() {
   return join(app.getPath('userData'), 'settings.json')
 }
 
+function broadcast(channel, data) {
+  for (const win of BrowserWindow.getAllWindows()) win.webContents.send(channel, data)
+}
+
+// Start a scan (or join the one already running) and tell every window how it goes.
+// The renderer learns about scans through these events whether it asked for the scan
+// or the scan started on its own at launch.
+export function startScan() {
+  const alreadyRunning = isScanning()
+  const scan = scanMedia((current, total) => broadcast('scan-progress', { current, total }))
+  if (!alreadyRunning) {
+    scan.then(
+      pins => broadcast('scan-complete', pins),
+      err => {
+        console.error('Media scan failed:', err)
+        broadcast('scan-failed', err.message)
+      }
+    )
+  }
+  return scan
+}
+
 export function registerHandlers() {
   ipcMain.handle('get-pins', () => {
     if (!existsSync(PINS_PATH)) return []
     return JSON.parse(readFileSync(PINS_PATH, 'utf-8'))
   })
 
-  ipcMain.handle('scan-media', (event, { dateFrom, dateTo } = {}) =>
-    scanMedia(
-      (current, total) => event.sender.send('scan-progress', { current, total }),
-      dateFrom,
-      dateTo
-    )
-  )
+  // Results arrive via the scan-complete / scan-failed events, so don't return the pins
+  // (or the error) here as well.
+  ipcMain.handle('scan-media', () => { startScan().catch(() => {}) })
+
+  ipcMain.handle('is-scanning', () => isScanning())
 
   ipcMain.handle('get-settings', () => {
     const path = settingsPath()

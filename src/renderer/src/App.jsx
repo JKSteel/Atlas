@@ -33,31 +33,54 @@ export default function App() {
 
   const t = THEMES[settings.theme]
 
-  const loadPins = () => {
-    window.api.getPins().then(data => {
-      setPins(data)
-      setActiveLayers(new Set(data.map(p => p.category).filter(Boolean)))
-    })
+  const showPins = (data) => {
+    setPins(data)
+    setActiveLayers(new Set(data.map(p => p.category).filter(Boolean)))
   }
 
+  // Scan state is driven entirely by events from the main process, which owns the scan.
+  // This covers both a manual rescan and the automatic one at first launch.
   const [scanning, setScanning] = useState(false)
   const [scanProgress, setScanProgress] = useState(null)
+  const [scanError, setScanError] = useState(null)
 
   const rescan = () => {
     setScanning(true)
     setScanProgress(null)
-    window.api.scanMedia(settings.dateFrom, settings.dateTo).then(() => {
-      loadPins()
-      setScanning(false)
-      setScanProgress(null)
-    })
+    setScanError(null)
+    window.api.scanMedia()
   }
 
   useEffect(() => {
-    loadPins()
-    window.api.onScanComplete(loadPins)
-    window.api.onScanProgress(setScanProgress)
+    window.api.getPins().then(showPins).catch(err => setScanError(`Couldn't read pin index: ${err.message}`))
+    window.api.isScanning().then(active => { if (active) setScanning(true) })
+
+    const unsubscribers = [
+      window.api.onScanProgress(progress => {
+        setScanning(true)
+        setScanProgress(progress)
+      }),
+      window.api.onScanComplete(result => {
+        showPins(result)
+        setScanning(false)
+        setScanProgress(null)
+      }),
+      window.api.onScanFailed(message => {
+        setScanError(`Scan failed: ${message}`)
+        setScanning(false)
+        setScanProgress(null)
+      })
+    ]
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe())
   }, [])
+
+  // Date filter is a view filter on each pin's capture date (the local calendar date
+  // the photo was taken). Pins with no date are always shown.
+  const { dateFrom, dateTo } = settings
+  const shownPins = useMemo(
+    () => pins.filter(p => !p.date || ((!dateFrom || p.date >= dateFrom) && (!dateTo || p.date <= dateTo))),
+    [pins, dateFrom, dateTo]
+  )
 
   const categories = useMemo(
     () => [...new Set(pins.map(p => p.category).filter(Boolean))]
@@ -81,10 +104,10 @@ export default function App() {
     if (!pin) return []
     const pool = groupPins
       ?? (settings.cycleScope === 'all'
-        ? pins.filter(p => activeLayers.has(p.category))
-        : pins.filter(p => p.category === pin.category))
+        ? shownPins.filter(p => activeLayers.has(p.category))
+        : shownPins.filter(p => p.category === pin.category))
     return sortPins(pool, settings.cycleSort)
-  }, [selectedPin?.id, closingPin?.id, groupPins, pins, activeLayers, settings.cycleSort, settings.cycleScope])
+  }, [selectedPin?.id, closingPin?.id, groupPins, shownPins, activeLayers, settings.cycleSort, settings.cycleScope])
 
   const handleNavigate = (pin) => {
     setSelectedPin(pin)
@@ -121,7 +144,7 @@ export default function App() {
 
       <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
         <Globe
-          pins={pins}
+          pins={shownPins}
           activeLayers={activeLayers}
           onPinClick={openPin}
           onGroupOpen={openGroup}
@@ -155,6 +178,8 @@ export default function App() {
           onRescan={rescan}
           scanning={scanning}
           scanProgress={scanProgress}
+          scanError={scanError}
+          pinCounts={{ shown: shownPins.length, total: pins.length }}
           onClose={() => setSettingsOpen(false)}
         />
       )}

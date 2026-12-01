@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 
 export const DEFAULT_SETTINGS = {
   theme: 'light',
@@ -14,23 +14,47 @@ export const DEFAULT_SETTINGS = {
   dateTo: null         // ISO date string YYYY-MM-DD or null (no upper bound)
 }
 
+// Wait this long after the last change before writing settings to disk, so dragging a
+// slider doesn't write on every tick.
+const SAVE_DELAY_MS = 400
+
 export function useSettings() {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [loaded, setLoaded] = useState(false)
+  const pendingSave = useRef(null)   // settings waiting to be written, or null
+  const saveTimer = useRef(null)
+  const justLoaded = useRef(false)
+
+  const flushSave = () => {
+    clearTimeout(saveTimer.current)
+    if (pendingSave.current) window.api.saveSettings(pendingSave.current)
+    pendingSave.current = null
+  }
 
   // Load persisted settings from userData on mount
   useEffect(() => {
     window.api.getSettings().then(stored => {
+      justLoaded.current = true
       setSettings({ ...DEFAULT_SETTINGS, ...stored })
       setLoaded(true)
     })
   }, [])
 
-  // Persist to userData whenever settings change (but not on initial load)
+  // Persist after changes settle. The change that applies the loaded settings is skipped,
+  // since it would just write back what was read.
   useEffect(() => {
     if (!loaded) return
-    window.api.saveSettings(settings)
+    if (justLoaded.current) { justLoaded.current = false; return }
+    pendingSave.current = settings
+    clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(flushSave, SAVE_DELAY_MS)
   }, [settings, loaded])
+
+  // Write anything still pending if the window closes mid-delay
+  useEffect(() => {
+    window.addEventListener('beforeunload', flushSave)
+    return () => window.removeEventListener('beforeunload', flushSave)
+  }, [])
 
   const updateSetting = (key, value) => {
     setSettings(prev => ({ ...prev, [key]: value }))

@@ -53,19 +53,24 @@ function nearestCity(cities, lat, lng) {
   return { city: names[bestIdx], country: COUNTRY_NAMES[code] ?? code }
 }
 
-function fileInDateRange(tags, dateFrom, dateTo) {
-  if (!dateFrom && !dateTo) return true
-  const exifDate = tags.DateTimeOriginal ?? tags.CreateDate ?? tags.MediaCreateDate
-  if (!exifDate) return true  // no EXIF date — include by default
-  const d = exifDate.toDate?.() ?? new Date(String(exifDate))
-  if (isNaN(d)) return true
-  const iso = d.toISOString().slice(0, 10)
-  if (dateFrom && iso < dateFrom) return false
-  if (dateTo && iso > dateTo) return false
-  return true
+// Only one scan runs at a time. A second request while one is in flight joins it rather
+// than starting a competing job that would race it to write pins.json.
+let activeScan = null
+
+export function scanMedia(onProgress) {
+  if (!activeScan) {
+    activeScan = runScan(onProgress).finally(() => { activeScan = null })
+  }
+  return activeScan
 }
 
-export async function scanMedia(onProgress, dateFrom, dateTo) {
+export function isScanning() {
+  return activeScan !== null
+}
+
+// Always scans everything. Date filtering happens in the renderer on each pin's stored
+// date, so changing the filter never rewrites the index.
+async function runScan(onProgress) {
   if (!existsSync(MEDIA_DIR)) {
     console.log('No media directory found, skipping scan')
     return []
@@ -108,8 +113,6 @@ export async function scanMedia(onProgress, dateFrom, dateTo) {
 
       if (lat === null || lng === null) {
         console.warn(`  Skipping ${file} — no GPS data`)
-      } else if (!fileInDateRange(tags, dateFrom, dateTo)) {
-        console.log(`  Skipping ${file} — outside date range`)
       } else {
         const stem = basename(file, ext)
 

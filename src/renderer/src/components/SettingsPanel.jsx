@@ -87,7 +87,7 @@ function SliderSetting({ label, value, min, max, step, onChange, hint, unit, t }
 
 // ── Main panel ───────────────────────────────────────────────────────────────
 
-export default function SettingsPanel({ settings, updateSetting, resetSettings, onRescan, scanning, scanProgress, onClose }) {
+export default function SettingsPanel({ settings, updateSetting, resetSettings, onRescan, scanning, scanProgress, scanError, pinCounts, onClose }) {
   const [showAdvanced, setShowAdvanced] = useState(false)
   const t = THEMES[settings.theme]
 
@@ -208,7 +208,7 @@ export default function SettingsPanel({ settings, updateSetting, resetSettings, 
                           fontFamily: 'system-ui, sans-serif' }}>
                 {!settings.dateFrom && !settings.dateTo
                   ? 'All dates included'
-                  : 'Applied on next rescan'}
+                  : `Showing ${pinCounts.shown} of ${pinCounts.total} pins (undated pins always shown)`}
               </p>
             </div>
 
@@ -287,6 +287,11 @@ export default function SettingsPanel({ settings, updateSetting, resetSettings, 
               {scanning ? 'SCANNING…' : 'RESCAN MEDIA'}
             </span>
           </button>
+          {scanError && (
+            <p style={{ margin: 0, fontSize: 10, color: t.danger, fontFamily: 'system-ui, sans-serif' }}>
+              {scanError}
+            </p>
+          )}
           <button
             onClick={resetSettings}
             style={{ ...styles.resetBtn, color: t.danger, borderColor: t.danger }}
