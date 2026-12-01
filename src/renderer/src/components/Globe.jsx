@@ -1,6 +1,7 @@
 import { useRef, useCallback, useState, useEffect, useMemo } from 'react'
 import GlobeGL from 'react-globe.gl'
 import Supercluster from 'supercluster'
+import { MeshPhongMaterial, Texture, SRGBColorSpace } from 'three'
 import { THEMES, GLOBE_TEXTURES, GLOBE_TEXTURES_LORES } from '../shared/themes'
 
 const MAX_ALT = 3.0
@@ -9,6 +10,7 @@ const MAX_ZOOM = 14
 const GLOBE_RADIUS = 100        // globe.gl's world-space globe radius
 const DEFAULT_ALT = 2.5         // globe.gl's default camera altitude on load
 const MAX_ZOOM_OUT_FACTOR = 1.5   // cap zoom-out at this multiple of the default distance
+const INTRO_ANIMATION_MS = 1200   // length of globe.gl's spin-in when the globe first appears
 
 // When the "split overlapping pins" setting is on, this is the "zoom in close enough to
 // split" threshold: below it, near-identical GPS points stay merged in a cluster badge;
@@ -96,14 +98,6 @@ function releaseBitmap(bitmap) {
     bitmapCache.delete(url)
     return
   }
-}
-
-// react-globe.gl doesn't expose the globe material, so reach it through the scene:
-// the earth sphere is the only object carrying a texture map.
-function findGlobeMaterial(globe) {
-  let material = null
-  globe.scene().traverse(o => { if (!material && o.material?.map) material = o.material })
-  return material
 }
 
 // Camera field of view used by globe.gl (degrees, vertical).
@@ -241,13 +235,17 @@ function buildClusterEl(count, terminal, color, pxBase, onClick, onWheel) {
 export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, settings, categoryColors, flyToRef }) {
   const globeRef = useRef()
   const containerRef = useRef()
-  // Fixed at mount — never passed as a changing prop so globe.gl's TextureLoader
-  // only runs once and can't race-overwrite our hi-res swaps on theme changes.
-  const seedGlobeImageRef = useRef(GLOBE_TEXTURES_LORES[settings.theme])
+  // We own the globe's material and set its texture ourselves (globe.gl is never given a
+  // globeImageUrl). With no image URL globe.gl shows the globe immediately, so a missing
+  // texture file can't leave it invisible. Until a texture arrives it's a plain sphere.
+  const globeMaterial = useMemo(
+    () => new MeshPhongMaterial({ color: THEMES[settings.theme].globeFallbackColor }),
+    []  // eslint-disable-line react-hooks/exhaustive-deps -- one material for the globe's lifetime
+  )
   const [zoom, setZoom] = useState(1)
   const zoomRef = useRef(1)
   const [dims, setDims] = useState({ width: window.innerWidth, height: window.innerHeight })
-  const [hiResLoaded, setHiResLoaded] = useState(false)
+  const [texturesLoading, setTexturesLoading] = useState(true)
 
   // Stable ref so HTML element click handlers always call the current handler
   // without needing to recreate the DOM elements every render
@@ -272,68 +270,72 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
     Object.values(GLOBE_TEXTURES_LORES).forEach(url => getCachedBitmap(url, maxTextureSize()))
   }, [])
 
-  // Unified texture sequence: apply lo-res first (fast), then hi-res.
-  // We own all material updates — globe.gl's TextureLoader only runs once (seed URL on
-  // mount) and is never triggered again, so it cannot overwrite a hi-res swap.
+  // Texture sequence per theme: low-res first (fast), then high-res. Either file may be
+  // missing: we use whichever loads, and fall back to a plain theme-coloured sphere.
   useEffect(() => {
-    setHiResLoaded(false)
+    setTexturesLoading(true)
     let cancelled = false
 
-    const applyBitmap = (bitmap) => {
-      const globe = globeRef.current
-      if (!globe) return false
-      const material = findGlobeMaterial(globe)
-      if (!material?.map) return false
-      // three.js allocates immutable GPU storage per texture; replace the object entirely.
-      const oldMap = material.map
-      if (oldMap.image === bitmap) return true
-      const texture = new oldMap.constructor(bitmap)
-      texture.colorSpace = oldMap.colorSpace
-      texture.wrapS = oldMap.wrapS
-      texture.wrapT = oldMap.wrapT
-      texture.minFilter = oldMap.minFilter
-      texture.magFilter = oldMap.magFilter
-      texture.anisotropy = oldMap.anisotropy
-      texture.needsUpdate = true
-      material.map = texture
-      material.needsUpdate = true
-      oldMap.dispose()
-      // The old texture is off screen now; free its bitmap if it was a high-res one.
-      if (oldMap.image instanceof ImageBitmap) releaseBitmap(oldMap.image)
-      return true
-    }
-
-    // Retry until the material exists — on initial mount globe.gl may not have finished
-    // loading the seed globeImageUrl yet when this effect first fires.
-    const applyWhenReady = (bitmap, onDone, retries = 30) => {
-      if (cancelled) return
-      if (!applyBitmap(bitmap)) {
-        if (retries > 0) setTimeout(() => applyWhenReady(bitmap, onDone, retries - 1), 100)
-        return
+    // Swap the material's texture for `bitmap`, or remove it (plain sphere) if null.
+    const setTexture = (bitmap) => {
+      const oldMap = globeMaterial.map
+      if (oldMap?.image === bitmap) return
+      if (bitmap) {
+        // three.js allocates immutable GPU storage per texture; use a new object each time.
+        const texture = new Texture(bitmap)
+        texture.colorSpace = SRGBColorSpace
+        texture.needsUpdate = true
+        globeMaterial.map = texture
+        globeMaterial.color.set(0xffffff)  // don't tint the texture
+      } else {
+        globeMaterial.map = null
+        globeMaterial.color.set(THEMES[theme].globeFallbackColor)
       }
-      onDone?.()
+      globeMaterial.needsUpdate = true
+      if (oldMap) {
+        oldMap.dispose()
+        // The old texture is off screen now; free its bitmap if it was a high-res one.
+        if (oldMap.image instanceof ImageBitmap) releaseBitmap(oldMap.image)
+      }
     }
 
-    getCachedBitmap(GLOBE_TEXTURES_LORES[theme], maxTextureSize()).then(loBitmap => {
+    const load = (url) => getCachedBitmap(url, maxTextureSize()).catch(err => {
+      console.warn(`Globe texture unavailable (${url}): ${err.message}`)
+      return null
+    })
+
+    load(GLOBE_TEXTURES_LORES[theme]).then(loBitmap => {
       if (cancelled) return
-      applyWhenReady(loBitmap, () => {
-        if (cancelled) return
-        getCachedBitmap(GLOBE_TEXTURES[theme], maxTextureSize()).then(hiBitmap => {
-          if (cancelled) {
-            // Theme changed while this was decoding: free it rather than keep it cached.
-            // (Same theme means a StrictMode re-run that still wants this bitmap.)
-            if (themeRef.current !== theme) releaseBitmap(hiBitmap)
-            return
-          }
-          applyWhenReady(hiBitmap, () => { if (!cancelled) setHiResLoaded(true) })
-        }).catch(() => {})
+      if (loBitmap) setTexture(loBitmap)
+      load(GLOBE_TEXTURES[theme]).then(hiBitmap => {
+        if (cancelled) {
+          // Theme changed while this was decoding: free it rather than keep it cached.
+          // (Same theme means a StrictMode re-run that still wants this bitmap.)
+          if (hiBitmap && themeRef.current !== theme) releaseBitmap(hiBitmap)
+          return
+        }
+        if (hiBitmap) setTexture(hiBitmap)
+        else if (!loBitmap) setTexture(null)
+        setTexturesLoading(false)
       })
-    }).catch(() => {})
+    })
 
     return () => { cancelled = true }
-  }, [theme])
+  }, [theme, globeMaterial])
   // clusterRadius is 1–100 density scale; maps to supercluster's zoom-0 pixel radius
   const clusterRadiusPx = clusterRadius * 0.5
+
+  // globe.gl decides which markers are behind the globe (and hides them) only when the
+  // camera moves. Its intro animation spins the globe afterwards without moving the
+  // camera, so until the user first touches the globe some far-side pins show through
+  // and some front-side ones are hidden. Re-apply the camera position once the spin
+  // has finished to force a fresh visibility pass.
+  const handleGlobeReady = useCallback(() => {
+    setTimeout(() => {
+      const globe = globeRef.current
+      if (globe) globe.pointOfView(globe.pointOfView(), 0)
+    }, INTRO_ANIMATION_MS + 100)
+  }, [])
 
   // Render at the display's full physical resolution
   useEffect(() => {
@@ -491,7 +493,7 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
         ref={globeRef}
         width={dims.width}
         height={dims.height}
-        globeImageUrl={seedGlobeImageRef.current}
+        globeMaterial={globeMaterial}
         backgroundColor="rgba(0,0,0,0)"
         atmosphereColor={t.atmosphereColor}
         atmosphereAltitude={0.12}
@@ -501,8 +503,9 @@ export default function Globe({ pins, activeLayers, onPinClick, onGroupOpen, set
         htmlAltitude={0}
         htmlElement={htmlElementFn}
         onZoom={handleZoom}
+        onGlobeReady={handleGlobeReady}
       />
-      {!hiResLoaded && (
+      {texturesLoading && (
         <div style={{
           position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',
           color: t.textDim, fontSize: 9, letterSpacing: '0.25em', textTransform: 'uppercase',

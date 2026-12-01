@@ -24,14 +24,14 @@ npm install
 
 ### 2. Add globe textures
 
-Create `assets/textures/` and add the following files. These are not included in the repo due to size.
+Create `assets/textures/` and add the following JPEGs, using exactly these filenames. They are not included in the repo due to size.
 
-| File | Source |
-|---|---|
-| `earth-day-4k.jpg` or `earth-day-8k.jpg` | [NASA Visible Earth](https://visibleearth.nasa.gov/collection/1484/blue-marble) — "Blue Marble" |
-| `earth-night-4k.jpg` or `earth-night-8k.jpg` | [NASA Visible Earth](https://visibleearth.nasa.gov/images/55167) — "Earth at Night" |
+| Theme | Low-res (shown first) | High-res (swapped in when loaded) | Source |
+| --- | --- | --- | --- |
+| Light | `earth-day-4k.jpg` | `earth-day-8k-scaled.jpg` | [NASA Visible Earth](https://visibleearth.nasa.gov/collection/1484/blue-marble): "Blue Marble" |
+| Dark | `earth-night-4k.jpg` | `earth-night-8k.jpg` | [NASA Visible Earth](https://visibleearth.nasa.gov/images/55167): "Earth at Night" |
 
-The app will still run without textures; the globe will just render as a plain sphere.
+Any of these can be missing: the app uses whichever loads, and shows a plain sphere if a theme has neither. High-res images larger than the GPU's texture limit (usually 16,384 px wide) are scaled down when loaded, so there's no benefit in going bigger.
 
 ### 3. Add the cities dataset (for reverse geocoding)
 

@@ -1,14 +1,16 @@
-// NASA textures — served by Vite's static server (assets/ → public root).
+// NASA textures from assets/textures/, which Vite serves (and copies into the build) as
+// textures/. Paths are relative to the page so they resolve both from the dev server and
+// from the built index.html opened as a file. A leading "/" would point at the drive root.
 // Low-res loads fast for first paint; high-res is swapped in once it finishes loading
 // in the background (see Globe.jsx). Keep both maps keyed identically by theme.
 export const GLOBE_TEXTURES_LORES = {
-  dark:  '/textures/earth-night-4k.jpg',
-  light: '/textures/earth-day-4k.jpg'
+  dark:  './textures/earth-night-4k.jpg',
+  light: './textures/earth-day-4k.jpg'
 }
 
 export const GLOBE_TEXTURES = {
-  dark:  '/textures/earth-night-8k.jpg',
-  light: '/textures/earth-day-8k-scaled.jpg'
+  dark:  './textures/earth-night-8k.jpg',
+  light: './textures/earth-day-8k-scaled.jpg'
 }
 
 // Tileable film grain (SVG fractal noise) laid over the background for subtle texture.
@@ -28,6 +30,8 @@ export const THEMES = {
 
     // Globe atmosphere glow
     atmosphereColor: '#c87941',
+    // Plain globe colour shown while textures load, or if none are present
+    globeFallbackColor: '#1c2a44',
 
     // Pin colours
     pinColor:     '#f0a830',
@@ -70,6 +74,7 @@ export const THEMES = {
     grainBlend: 'soft-light',
 
     atmosphereColor: '#b8860b',
+    globeFallbackColor: '#b9a47a',
 
     // Cartographic deep red pins (classic atlas)
     pinColor:     '#8b1a1a',
