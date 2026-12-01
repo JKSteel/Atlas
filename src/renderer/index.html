@@ -27,6 +27,51 @@
         from { opacity: 1; transform: translateY(0) scale(1); }
         to   { opacity: 0; transform: translateY(32px) scale(0.94); }
       }
+
+      /* ── Settings controls ──────────────────────────────────────────────────
+         Native sliders, date fields and scrollbars can only be restyled from CSS.
+         Colours come from custom properties set on the settings panel per theme:
+         --accent, --line (hairlines, tracks), --ring (thumb outline), --dim. */
+
+      /* Slider: hairline track, filled up to the value (--fill), small round thumb */
+      .atlas-range {
+        -webkit-appearance: none; appearance: none;
+        width: 100%; height: 16px; margin: 0;
+        background: transparent; cursor: pointer;
+      }
+      .atlas-range::-webkit-slider-runnable-track {
+        height: 2px; border-radius: 1px;
+        background: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
+      }
+      .atlas-range::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 12px; height: 12px; margin-top: -5px; border-radius: 50%;
+        background: var(--accent); border: 2px solid var(--ring);
+        box-shadow: 0 0 0 1px var(--accent);
+        transition: transform 0.15s;
+      }
+      .atlas-range:hover::-webkit-slider-thumb { transform: scale(1.15); }
+      .atlas-range:focus { outline: none; }
+      .atlas-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--line); }
+
+      /* Date field: underline only. Empty fields (marked :invalid via `required`)
+         show their dd/mm/yyyy placeholder dimmed. */
+      .atlas-date {
+        width: 100%; padding: 3px 0;
+        border: none; border-bottom: 1px solid var(--line); border-radius: 0;
+        background: transparent; color: inherit; font: inherit; font-size: 11px;
+        letter-spacing: 0.04em;
+      }
+      .atlas-date:focus { outline: none; border-bottom-color: var(--accent); }
+      .atlas-date:invalid::-webkit-datetime-edit { color: var(--dim); }
+      .atlas-date::-webkit-calendar-picker-indicator { opacity: 0.45; cursor: pointer; }
+      .atlas-date::-webkit-calendar-picker-indicator:hover { opacity: 0.8; }
+
+      /* Thin themed scrollbar, no arrow buttons */
+      .atlas-scroll::-webkit-scrollbar { width: 5px; }
+      .atlas-scroll::-webkit-scrollbar-track { background: transparent; }
+      .atlas-scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+      .atlas-scroll::-webkit-scrollbar-button { display: none; height: 0; }
     </style>
   </head>
   <body>
