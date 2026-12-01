@@ -70,6 +70,14 @@ Supported formats: JPEG, PNG, and common video formats (MP4, MOV, etc.).
 npm run dev
 ```
 
+### Desktop shortcut
+
+```powershell
+powershell -File scripts\make-shortcuts.ps1
+```
+
+This creates an **Atlas** shortcut with a globe icon on the desktop and in `shortcut/` (git-ignored). It runs the built app directly, with no terminal, rebuilding first only if the code has changed since the last build. The icon is `resources/atlas.ico`; regenerate it from your day texture with `node_modules\electron\dist\electron.exe scripts\make-icon.js`.
+
 ### Keyboard shortcuts
 
 | Key | Action |
